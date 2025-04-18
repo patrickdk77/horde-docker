@@ -1,0 +1,9 @@
+#!/bin/sh
+
+set -e
+
+if [ -e /etc/horde/imapproxy.conf ]; then
+  exec imapproxyd -f /etc/horde/imapproxy.conf
+else
+  sleep 900d
+fi

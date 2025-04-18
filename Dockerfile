@@ -7,14 +7,15 @@ ARG PHP_MOD_DIR=/usr/lib/php/20190902
 
 
 FROM $BASE_IMAGE AS phpbuild
-ARG DOCKERIZE_VERSION
-ARG PHP_ETC_DIR
-ARG PHP_MOD_DIR
-ARG PHP_VERSION
+ARG DOCKERIZE_VERSION PHP_ETC_DIR PHP_MOD_DIR PHP_VERSION
+ARG TARGETPLATFORM TARGETOS TARGETARCH TARGETVARIANT
 
-COPY php-ext-brotli-0.13.1/ /php-ext-brotli/
-
-RUN apt-get update \
+RUN \
+ --mount=type=cache,id=apt-cache-$TARGETARCH$TARGETVARIANT,sharing=locked,target=/var/cache/apt \
+ --mount=type=cache,id=apt-lib-$TARGETARCH$TARGETVARIANT,sharing=locked,target=/var/lib/apt \
+ set -e \
+ && apt-add-repository -y ppa:patrickdk/production \
+ && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends  \
     php-dev php-curl php-mysql php-odbc php-pear php-sqlite3 php-json php-mbstring php-zip php-gd \
     curl wget git gcc make patch libmcrypt-dev libmcrypt4 \
@@ -23,31 +24,26 @@ RUN apt-get update \
  && pecl install lzf \
  && pecl install mcrypt \
  && pecl install horde/horde_lz4 \
- && cd /php-ext-brotli/brotli \
- && make \
- && cd .. \
- && phpize \
- && ./configure \
- && make \
- && make install \
  && mkdir /build \
  && cp $PHP_MOD_DIR/mcrypt.so /build/ \
  && cp $PHP_MOD_DIR/lzf.so /build/ \
  && cp $PHP_MOD_DIR/horde_lz4.so /build/ \
- && cp $PHP_MOD_DIR/brotli.so /build/ \
- && echo 'Build PHP Complete'
+ && echo 'Build PHP Completed'
 
 
 FROM $BASE_IMAGE
-ARG DOCKERIZE_VERSION
-ARG PHP_ETC_DIR
-ARG PHP_MOD_DIR
-ARG PHP_VERSION
+ARG DOCKERIZE_VERSION PHP_ETC_DIR PHP_MOD_DIR PHP_VERSION
+ARG TARGETPLATFORM TARGETOS TARGETARCH TARGETVARIANT
 ENV HOME /root
 
 COPY --from=phpbuild /build/*.so $PHP_MOD_DIR/
 
-RUN apt-get update \
+RUN \
+ --mount=type=cache,id=apt-cache-$TARGETARCH$TARGETVARIANT,sharing=locked,target=/var/cache/apt \
+ --mount=type=cache,id=apt-lib-$TARGETARCH$TARGETVARIANT,sharing=locked,target=/var/lib/apt \
+ set -e \
+ && apt-add-repository -y ppa:patrickdk/production \
+ && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends apache2 mysql-client gnupg2 openssl \
 	patch fonts-ipafont-mincho fonts-ipafont-gothic fonts-arphic-ukai fonts-arphic-uming fonts-nanum \
 	php-pear php-mysqlnd php-bcmath php-cli php-fpm php-curl php-gd php-geoip php-gnupg php-imagick php-imap \
@@ -59,7 +55,8 @@ RUN apt-get update \
         aspell-es aspell-et aspell-eu aspell-fr aspell-ga aspell-he aspell-hi aspell-hr aspell-hu aspell-hy aspell-id \
         aspell-is aspell-it aspell-lt aspell-lv aspell-nl aspell-no aspell-pl aspell-pt aspell-pt-br aspell-pt-pt \
         aspell-ro aspell-ru aspell-sk aspell-sl aspell-sv aspell-ta aspell-uk aspell-uz aspell \
- && a2enmod proxy_fcgi setenvif actions rewrite socache_shmcb xsendfile ssl headers http2 brotli \
+        imapproxy \
+ && a2enmod proxy_fcgi setenvif actions rewrite socache_shmcb xsendfile ssl headers http2 \
  && a2disconf charset localized-error-pages php${PHP_VERSION}-fpm serve-cgi-bin other-vhosts-access-log security \
  && rm /etc/apache2/mods-enabled/deflate.conf \
  && a2dissite 000-default \
@@ -85,14 +82,6 @@ extension=lzf.so\n\
 extension=horde_lz4.so\n\
 ' > $PHP_ETC_DIR/mods-available/horde_lz4.ini \
  && phpenmod horde_lz4 \
- && printf '; configuration for php brotli module\n\
-; priority=20\n\
-extension=brotli.so\n\
-\n\
-brotli.output_compression=1\n\
-brotli.output_compression=5\n\
-' > $PHP_ETC_DIR/mods-available/brotli.ini \
- && phpenmod brotli \
  && printf '/var/log/apache2/*.log {\n\
 	daily\n\
 	missingok\n\
@@ -117,7 +106,11 @@ brotli.output_compression=5\n\
  && rm -f /var/cache/apt/pkgcache.bin /var/cache/apt/srcpkgcache.bin \
  && rm -rf /tmp/* /var/tmp/* /usr/share/GeoIP/*
 
-RUN pear install Date_Holidays_USA-0.1.1 Date_Holidays_UNO-0.1.3 Date_Holidays_Ukraine-0.1.2 Date_Holidays_Spain-0.1.4 \
+RUN \
+ --mount=type=cache,id=apt-cache-$TARGETARCH$TARGETVARIANT,sharing=locked,target=/var/cache/apt \
+ --mount=type=cache,id=apt-lib-$TARGETARCH$TARGETVARIANT,sharing=locked,target=/var/lib/apt \
+ set -e \
+ && pear install Date_Holidays_USA-0.1.1 Date_Holidays_UNO-0.1.3 Date_Holidays_Ukraine-0.1.2 Date_Holidays_Spain-0.1.4 \
         Date_Holidays_Russia-0.1.0 Date_Holidays_Romania-0.1.2 Date_Holidays_Portugal-0.1.1 Date_Holidays_Norway-0.1.2 \
         Date_Holidays_Netherlands-0.1.4 Date_Holidays_Japan-0.1.3 Date_Holidays_Italy-0.1.1 Date_Holidays_Ireland-0.1.3 \
         Date_Holidays_Iceland-0.1.2 Date_Holidays_Germany-0.1.2 Date_Holidays_France-0.1.0 Date_Holidays_EnglandWales-0.1.5 \
@@ -127,7 +120,11 @@ RUN pear install Date_Holidays_USA-0.1.1 Date_Holidays_UNO-0.1.3 Date_Holidays_U
  && pear channel-discover pear.nrk.io \
  && pear channel-update pear.nrk.io \
  && pear install nrk/Predis
-RUN pear channel-discover pear.horde.org \
+RUN \
+ --mount=type=cache,id=apt-cache-$TARGETARCH$TARGETVARIANT,sharing=locked,target=/var/cache/apt \
+ --mount=type=cache,id=apt-lib-$TARGETARCH$TARGETVARIANT,sharing=locked,target=/var/lib/apt \
+ set -e \
+ && pear channel-discover pear.horde.org \
  && pear channel-update pear.horde.org \
  && pear install horde/horde_role \
 # && pear run-scripts horde/horde_role \
@@ -192,14 +189,15 @@ RUN pear channel-discover pear.horde.org \
  && apt-get clean \
  && apt-get autoremove -y --purge \
  && rm -f /etc/cron.weekly/fstrim /etc/cron.daily/dpkg /etc/cron.daily/passwd /etc/cron.daily/apt-compat /etc/cron.daily/apt \
- && rm -f /var/lib/apt/lists/*.lz4 /var/lib/apt/lists/*.gz \
- && rm -rf /var/cache/apt/archives/* /var/lib/apt/lists/* \
- && rm -f /var/cache/apt/pkgcache.bin /var/cache/apt/srcpkgcache.bin \
+# && rm -f /var/lib/apt/lists/*.lz4 /var/lib/apt/lists/*.gz \
+# && rm -rf /var/cache/apt/archives/* /var/lib/apt/lists/* \
+# && rm -f /var/cache/apt/pkgcache.bin /var/cache/apt/srcpkgcache.bin \
  && rm -rf /tmp/* /var/tmp/* /usr/share/GeoIP/*
 
 COPY rootfs/ /
 
-RUN chmod +x /etc/my_init.d/horde-init.sh \
+RUN set -e \
+ && chmod +x /etc/my_init.d/horde-init.sh \
  && mv /etc/.service/* /etc/service/ \
  && rm -rf /etc/.service \
  && chmod +x /etc/service/*/* \
