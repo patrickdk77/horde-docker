@@ -1,0 +1,8 @@
+#!/bin/sh
+
+while true; do
+  sleep 280
+  horde-crond
+  sleep 2
+  horde-alarms
+done

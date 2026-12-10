@@ -1,0 +1,69 @@
+#!/bin/sh
+#
+# Reload apache when the certificate files change.
+#
+# mtree compares the cert directory against a snapshot written at container
+# start. Exit 2 means the directory no longer matches the snapshot, which is
+# what a renewal looks like. Exit 1 means mtree could not read the snapshot or
+# could not read the directory.
+#
+# Write each new snapshot to a temp file and rename it into place. Redirecting
+# straight onto the snapshot truncates it before mtree runs, and a failed run
+# then leaves a zero-byte file. An empty snapshot matches any directory, so
+# every later check would pass and no renewal would ever be detected again.
+
+set -u
+
+# init.sh writes TLS_CERT and TLS_HASH into this job's cron.d file so both
+# scripts watch the same directory. The defaults below cover a hand run.
+TLS_CERT="${TLS_CERT:-/etc/tls}"
+TLS_HASH="${TLS_HASH:-/tmp/tls.hash}"
+APACHE2CTL="${APACHE2CTL:-/usr/sbin/apache2ctl}"
+
+snapshot() {
+    tmp="${TLS_HASH}.$$"
+    if mtree -c -L -K size -K time -p "$TLS_CERT" > "$tmp" 2>/dev/null; then
+        chmod go-rwx "$tmp"
+        mv -f "$tmp" "$TLS_HASH"
+        return 0
+    fi
+    rm -f "$tmp"
+    return 1
+}
+
+if [ ! -d "$TLS_CERT" ]; then
+    echo "cron-cert: $TLS_CERT is not a directory, nothing to watch" >&2
+    exit 1
+fi
+
+# An empty snapshot counts as missing. mtree reads one as a spec that every
+# directory satisfies.
+if [ ! -s "$TLS_HASH" ]; then
+    snapshot || { echo "cron-cert: cannot snapshot $TLS_CERT" >&2; exit 1; }
+    exit 0
+fi
+
+mtree -f "$TLS_HASH" -L -p "$TLS_CERT" >/dev/null 2>&1
+status=$?
+
+case "$status" in
+    0)
+        ;;
+    2)
+        echo "cron-cert: $TLS_CERT changed, reloading apache"
+        # Reload first. Snapshotting first would mark the change handled even
+        # when the reload failed, and apache would serve the old certificate
+        # until the next renewal.
+        if "$APACHE2CTL" graceful; then
+            snapshot || echo "cron-cert: apache reloaded but the snapshot failed" >&2
+        else
+            echo "cron-cert: $APACHE2CTL graceful failed, retrying next run" >&2
+        fi
+        ;;
+    *)
+        # Rebuild without reloading. Reloading on an unreadable snapshot is how
+        # this script ended up calling apache2ctl graceful on every run.
+        echo "cron-cert: $TLS_HASH unreadable (mtree exit $status), rebuilding" >&2
+        snapshot || { echo "cron-cert: cannot snapshot $TLS_CERT" >&2; exit 1; }
+        ;;
+esac
