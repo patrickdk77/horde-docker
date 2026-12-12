@@ -1,2 +1,4 @@
 .idea/
 deploy.env
+pear-cache
+.build-number.txt
