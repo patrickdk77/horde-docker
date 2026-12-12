@@ -2,4 +2,7 @@
 
 set -e
 
-exec /usr/sbin/apache2ctl -D FOREGROUND
+. /etc/apache2/envvars
+mkdir -p "$APACHE_RUN_DIR" "$APACHE_LOCK_DIR" "$APACHE_LOG_DIR"
+
+exec /usr/sbin/apache2 -D FOREGROUND

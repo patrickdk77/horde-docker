@@ -1,0 +1,11 @@
+#!/bin/sh
+
+set -e
+
+for f in /etc/my_init.d/*; do
+  if [ -x "$f" ]; then
+    "$f"
+  fi
+done
+
+exec /usr/bin/s6-svscan /etc/service

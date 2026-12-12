@@ -8,6 +8,7 @@ SHORT_SHA1 := $(shell git rev-parse --short HEAD)
 TAG := $(shell git describe --tags --abbrev=0)
 ORIGIN := $(shell git remote get-url origin)
 SOURCE_COMMIT_SHORT := $(SHORT_SHA1)
+DEBPROXY ?= live
 
 all: buildx
 
@@ -16,11 +17,11 @@ all: buildx
 build: ## Build the container
 	echo $(LOCAL_NAME)
 	#docker build --pull -t $(LOCAL_NAME) .
-	docker build --pull -t $(DOCKER_REPO)/$(APP_NAME):$(VERSION) -t $(DOCKER_REPO)/$(APP_NAME):latest $(BUILD_ARG) .
+	docker build --pull --build-arg "DEBPROXY=$(DEBPROXY)" -t $(DOCKER_REPO)/$(APP_NAME):$(VERSION) -t $(DOCKER_REPO)/$(APP_NAME):latest $(BUILD_ARG) .
 
 buildx:
 	#docker buildx build --pull --push --add-host="pear.php.net:192.168.14.222" --add-host="us.pear.php.net:192.168.14.222" --add-host="de.pear.php.net:192.168.14.222" --add-host="pecl.php.net:192.168.14.222" --add-host="pear.horde.org:192.168.14.222" --add-host="pear.nrk.io:192.168.14.222" --platform linux/amd64,linux/arm64 --build-arg "BUILD_DATE=$(BUILD_DATE)"  --build-arg "BUILD_VERSION=$(VERSION)" --build-arg "BUILD_REF=$(SOURCE_COMMIT_SHORT)" --build-arg "BUILD_ORIGIN=$(ORIGIN)" -t $(IMAGE):latest ${BUILD_ARG} .
-	docker buildx build --no-cache --pull --push --platform linux/amd64,linux/arm64 --output type=image,oci-mediatypes=true,compression=zstd,compression-level=5,force-compression=true,push=true --build-arg "BUILD_DATE=$(BUILD_DATE)"  --build-arg "BUILD_VERSION=$(VERSION)" --build-arg "BUILD_REF=$(SOURCE_COMMIT_SHORT)" --build-arg "BUILD_ORIGIN=$(ORIGIN)" -t $(IMAGE):latest ${BUILD_ARG} .
+	docker buildx build --no-cache --pull --push --platform linux/amd64,linux/arm64 --output type=image,oci-mediatypes=true,compression=zstd,compression-level=5,force-compression=true,push=true --build-arg "BUILD_DATE=$(BUILD_DATE)"  --build-arg "BUILD_VERSION=$(VERSION)" --build-arg "BUILD_REF=$(SOURCE_COMMIT_SHORT)" --build-arg "BUILD_ORIGIN=$(ORIGIN)" --build-arg "DEBPROXY=$(DEBPROXY)" -t $(IMAGE):latest ${BUILD_ARG} .
 	@if ! test -f $(BUILD_NUMBER_FILE); then echo 0 > $(BUILD_NUMBER_FILE); fi
 	@echo $$(($$(cat $(BUILD_NUMBER_FILE)) + 1)) > $(BUILD_NUMBER_FILE)
 	@echo "create tag $(VERSION)"
@@ -29,7 +30,7 @@ buildx:
 	
 build-nc: ## Build the container without caching
 	#docker build --pull --no-cache -t $(LOCAL_NAME) .
-	docker buildx build --no-cache --pull --push --platform linux/amd64,linux/arm64 -t $(DOCKER_REPO)/$(APP_NAME):$(VERSION) -t $(DOCKER_REPO)/$(APP_NAME):latest $(BUILD_ARG) .
+	docker buildx build --no-cache --pull --push --platform linux/amd64,linux/arm64 --build-arg "DEBPROXY=$(DEBPROXY)" -t $(DOCKER_REPO)/$(APP_NAME):$(VERSION) -t $(DOCKER_REPO)/$(APP_NAME):latest $(BUILD_ARG) .
 	
 run: ## Run container on port configured in `config.env`
 	@[ -f ./config.env ] && docker run -i -t --rm --env-file=./config.env --entrypoint '' --name="$(LOCAL_NAME)" $(LOCAL_NAME) $(SHELL) || docker run -i -t --rm --entrypoint '' --name="$(LOCAL_NAME)" $(LOCAL_NAME) $(SHELL)
@@ -84,5 +85,8 @@ version: ## Output the current version
 
 
 harvest:
-	#rm -rf pear-cache
-	docker build --no-cache -f Dockerfile.harvest -o pear-cache .
+	mkdir -p pear-cache
+	rm -rf pear-cache.new
+	docker build --no-cache --build-arg "DEBPROXY=$(DEBPROXY)" -f Dockerfile.harvest -o pear-cache.new .
+	rm -rf pear-cache
+	mv pear-cache.new pear-cache

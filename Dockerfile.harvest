@@ -1,10 +1,11 @@
-ARG BASE_IMAGE=docker.patrickdk.com/ubuntubase:24.04
-ARG PHP_VERSION=74
+ARG DEBPROXY
+ARG BASE_IMAGE=debian:trixie-slim
+ARG PHP_VERSION=8.4
 
 
-FROM $BASE_IMAGE AS harvest
+FROM $BASE_IMAGE AS php
 ARG PHP_VERSION
-ARG TARGETPLATFORM TARGETOS TARGETARCH TARGETVARIANT
+ARG TARGETPLATFORM TARGETOS TARGETARCH TARGETVARIANT DEBPROXY
 ENV HOME=/root
 
 
@@ -12,106 +13,88 @@ RUN \
  --mount=type=cache,id=apt-cache-$TARGETARCH$TARGETVARIANT,sharing=locked,target=/var/cache/apt \
  --mount=type=cache,id=apt-lib-$TARGETARCH$TARGETVARIANT,sharing=locked,target=/var/lib/apt \
  set -e \
- && apt-get update \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends apache2 mysql-client gnupg2 openssl \
-	patch fonts-ipafont fonts-open-sans fonts-arphic-ukai fonts-arphic-uming fonts-nanum fonts-freefont* \
-	wget libapache2-mod-xsendfile libapache2-mod-zstd ssl-cert imapproxy fonts-liberation \
-        aspell-en aspell-de aspell-cs aspell-ca aspell-br aspell-bg aspell-ar aspell-af aspell-da aspell-el aspell-eo \
-        aspell-es aspell-et aspell-eu aspell-fr aspell-ga aspell-he aspell-hi aspell-hr aspell-hu aspell-hy aspell-id \
-        aspell-is aspell-it aspell-lt aspell-lv aspell-nl aspell-no aspell-pl aspell-pt aspell-pt-br aspell-pt-pt \
-        aspell-ro aspell-ru aspell-sk aspell-sl aspell-sv aspell-ta aspell-uk aspell-uz aspell tzdata-icu mtree-netbsd \
- && . /etc/os-release \
  && export LC_ALL=C \
  && export DEBIAN_FRONTEND=noninteractive \
- && export INITRD=no \
-\
- && /usr/lib/apt/apt-helper download-file "http://patrickdk.com/ubuntu/key.asc" "/usr/share/keyrings/patrickdk-repo.asc" \
- && printf 'Types: deb\nURIs: http://patrickdk.com/ubuntu\nSuites: '${VERSION_CODENAME}'\n\
-Components: main php\nSigned-By: /usr/share/keyrings/patrickdk-repo.asc\n\
-' > /etc/apt/sources.list.d/patrickdk-repo.sources \
-\
-  && apt-get update \
-  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        php${PHP_VERSION}-fpm php${PHP_VERSION}-cli php${PHP_VERSION}-cgi php${PHP_VERSION}-pear php${PHP_VERSION}-common \
-        php${PHP_VERSION}-mod-curl php${PHP_VERSION}-mod-gd php${PHP_VERSION}-mod-intl php${PHP_VERSION}-mod-bcmath \
-        php${PHP_VERSION}-mod-mysqlnd php${PHP_VERSION}-mod-pspell php${PHP_VERSION}-mod-opcache  php${PHP_VERSION}-mod-imap php${PHP_VERSION}-mod-gnupg \
-        php${PHP_VERSION}-mod-tidy php${PHP_VERSION}-mod-xmlrpc php${PHP_VERSION}-mod-xsl php${PHP_VERSION}-mod-json php${PHP_VERSION}-mod-memcache \
-        php${PHP_VERSION}-mod-mbstring php${PHP_VERSION}-mod-openssl php${PHP_VERSION}-mod-xml php${PHP_VERSION}-mod-dom php${PHP_VERSION}-mod-soap \
-        php${PHP_VERSION}-mod-simplexml php${PHP_VERSION}-mod-xmlreader php${PHP_VERSION}-mod-xmlwriter  php${PHP_VERSION}-mod-http  php${PHP_VERSION}-mod-bz2 \
-        php${PHP_VERSION}-mod-geoip php${PHP_VERSION}-mod-imagick php${PHP_VERSION}-mod-igbinary php${PHP_VERSION}-mod-mcrypt php${PHP_VERSION}-mod-zip \
-        php${PHP_VERSION}-mod-horde-lz4 php${PHP_VERSION}-mod-lzf php${PHP_VERSION}-mod-msgpack php${PHP_VERSION}-mod-tokenizer php${PHP_VERSION}-mod-gettext \
-        php${PHP_VERSION}-mod-calendar php${PHP_VERSION}-mod-exif php${PHP_VERSION}-mod-ffi php${PHP_VERSION}-mod-fileinfo php${PHP_VERSION}-mod-ftp \
-        php${PHP_VERSION}-mod-pcntl php${PHP_VERSION}-mod-posix php${PHP_VERSION}-mod-readline php${PHP_VERSION}-mod-sodium \
-        php${PHP_VERSION}p-fpm php${PHP_VERSION}p-cli php${PHP_VERSION}p-cgi php${PHP_VERSION}p-pear php${PHP_VERSION}p-common \
-        php${PHP_VERSION}p-mod-mysqlnd php${PHP_VERSION}p-mod-mbstring php${PHP_VERSION}p-mod-json php${PHP_VERSION}p-mod-xml php${PHP_VERSION}p-mod-opcache \
-        php${PHP_VERSION}p-mod-imap php${PHP_VERSION}p-mod-curl php${PHP_VERSION}p-mod-mcrypt php${PHP_VERSION}p-mod-imagick php${PHP_VERSION}p-mod-gd \
-        php${PHP_VERSION}p-mod-json php${PHP_VERSION}p-mod-http php${PHP_VERSION}p-mod-pspell php${PHP_VERSION}p-mod-soap php${PHP_VERSION}p-mod-simplexml \
-        php${PHP_VERSION}p-mod-xmlrpc \
-\
- && a2enmod proxy_fcgi setenvif actions rewrite socache_shmcb xsendfile ssl headers http2 brotli zstd \
- && a2disconf charset localized-error-pages serve-cgi-bin other-vhosts-access-log security \
- && rm /etc/apache2/mods-enabled/deflate.conf /etc/apache2/mods-enabled/zstd.conf \
- && a2dissite 000-default \
- && ln -s /etc/php${PHP_VERSION}/pear/pear.conf /etc/pear.conf \
+ && . /etc/os-release \
+ && if [ -n "$DEBPROXY" ]; then \
+      rm -f /etc/apt/sources.list /etc/apt/sources.list.d/* \
+      && /usr/lib/apt/apt-helper download-file "http://debproxy.patrickdk.com/keys/debproxy.asc" "/usr/share/keyrings/debproxy.asc" \
+      && printf 'Types: deb\nURIs: http://debproxy.patrickdk.com/'${DEBPROXY}'/debian\nSuites: '${VERSION_CODENAME}'\n\
+Components: main\nSigned-By: /usr/share/keyrings/debproxy.asc\n\
+' > /etc/apt/sources.list.d/debproxy.sources; \
+    fi \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates unzip \
+        php${PHP_VERSION}-cli php-pear php${PHP_VERSION}-common \
+        php${PHP_VERSION}-curl php${PHP_VERSION}-gd php${PHP_VERSION}-intl php${PHP_VERSION}-bcmath \
+        php${PHP_VERSION}-mysql php${PHP_VERSION}-pspell php${PHP_VERSION}-opcache php${PHP_VERSION}-gnupg \
+        php${PHP_VERSION}-tidy php${PHP_VERSION}-xmlrpc php${PHP_VERSION}-xml php${PHP_VERSION}-memcache \
+        php${PHP_VERSION}-mbstring php${PHP_VERSION}-soap php${PHP_VERSION}-http php${PHP_VERSION}-bz2 \
+        php${PHP_VERSION}-imagick php${PHP_VERSION}-igbinary php${PHP_VERSION}-mcrypt php${PHP_VERSION}-zip \
+        php${PHP_VERSION}-msgpack php${PHP_VERSION}-readline \
+ && mkdir -p /dl/tree
+
+
+FROM php AS pear
+
+RUN set -e \
+ && export LC_ALL=C \
  && pear channel-update pear.php.net \
- && sed -i -r -e 's|(if .)(time.. - .cacheid)|\1\$cacheid \&\& \2|' /usr/share/php${PHP_VERSION}/pear/PEAR/REST.php \
+ && sed -i -r -e 's|(if .)(time.. - .cacheid)|\1\$cacheid \&\& \2|' /usr/share/php/PEAR/REST.php \
  && pear upgrade --force PEAR \
- && sed -i -r -e 's|(if .)(time.. - .cacheid)|\1\$cacheid \&\& \2|' /usr/share/php${PHP_VERSION}/pear/PEAR/REST.php \
- && mkdir -p /dl/tree/bin \
- && pear config-set download_dir /dl \
- && pear install Net_DNS2 XML_SVG Net_Sieve Mail Auth_SASL Net_SMTP Image_Text Text_Figlet Text_LanguageDetect Text_CAPTCHA
+ && sed -i -r -e 's|(if .)(time.. - .cacheid)|\1\$cacheid \&\& \2|' /usr/share/php/PEAR/REST.php \
+ && pear config-set download_dir /dl
 
-RUN set -e \
+RUN \
+ --mount=type=bind,source="pear-cache",target=/old-cache \
+ set -e \
  && export LC_ALL=C \
- && pear install Date_Holidays_USA-0.1.1 Date_Holidays_UNO-0.1.3 Date_Holidays_Ukraine-0.1.2 Date_Holidays_Spain-0.1.4 \
-        Date_Holidays_Russia-0.1.0 Date_Holidays_Romania-0.1.2 Date_Holidays_Portugal-0.1.1 Date_Holidays_Norway-0.1.2 \
-        Date_Holidays_Netherlands-0.1.4 Date_Holidays_Japan-0.1.3 Date_Holidays_Italy-0.1.1 Date_Holidays_Ireland-0.1.3 \
-        Date_Holidays_Iceland-0.1.2 Date_Holidays_Germany-0.1.2 Date_Holidays_France-0.1.0 Date_Holidays_EnglandWales-0.1.5 \
-        Date_Holidays_Denmark-0.1.3 Date_Holidays_Czech-0.1.0 Date_Holidays_Brazil-0.1.2 Date_Holidays_Austria-0.1.6 \
-        Date_Holidays_Australia-0.2.2 Date_Holidays_Venezuela-0.1.1 Date_Holidays-0.21.8 XML_Serializer-0.21.0 \
-        File_Find MDB2 MDB2#mysqli
-
-RUN set -e \
- && export LC_ALL=C \
- && pear channel-discover pear.nrk.io \
- && pear install nrk/Predis \
- && pear channel-discover pear.horde.org \
- && pear install horde/horde_role \
- && pear config-set -c horde horde_dir /usr/share/horde \
- && pear install -o -B horde/horde horde/Horde_Imap_Client horde/Horde_Db horde/Horde_Controller horde/Horde_Core \
-        horde/Horde_ActiveSync horde/Horde_Alarm horde/Horde_Auth horde/Horde_Cache horde/Horde_Cli \
-        horde/Horde_Compress horde/Horde_Compress_Fast horde/Horde_Crypt horde/Horde_Crypt_Blowfish \
-        horde/Horde_CssMinify horde/Horde_Css_Parser horde/Horde_Data horde/Horde_Date horde/Horde_Date_Parser \
-        horde/Horde_Dav horde/Horde_Feed horde/Horde_Form horde/Horde_Group horde/Horde_HashTable \
-        horde/Horde_History horde/Horde_Http horde/Horde_Icalendar horde/Horde_Idna horde/Horde_Image \
-        horde/Horde_Imsp horde/Horde_JavascriptMinify horde/Horde_JavascriptMinify_Jsmin horde/Horde_Lock \
-        horde/Horde_Log horde/Horde_LoginTasks horde/Horde_Mail horde/Horde_Mail_Autoconfig \
-        horde/Horde_ManageSieve horde/Horde_Mapi horde/Horde_Mime horde/Horde_Mime_Viewer horde/Horde_Nls \
-        horde/Horde_Notification horde/Horde_Oauth horde/Horde_Pack horde/Horde_Pdf horde/Horde_Perms \
-        horde/Horde_Prefs horde/Horde_Queue horde/Horde_Routes horde/Horde_Rpc horde/Horde_Editor \
-        horde/Horde_Scribe horde/Horde_Secret horde/Horde_Serialize horde/Horde_SessionHandler \
-        horde/Horde_Share horde/Horde_Smtp horde/Horde_SpellChecker horde/Horde_Support horde/Horde_SyncMl \
-        horde/Horde_Template horde/Horde_Text_Diff horde/Horde_Text_Filter horde/Horde_Text_Filter_Jsmin \
-        horde/Horde_Text_Flowed horde/Horde_Thrift horde/Horde_Timezone horde/Horde_Token horde/Horde_Translation \
-        horde/Horde_Util horde/Horde_Vfs horde/Horde_View horde/Horde_Stringprep horde/Horde_Tree \
-        horde/Horde_Stream_Wrapper horde/Horde_Autoloader horde/Horde_Argv horde/Horde_Scheduler \
-        horde/gollem horde/imp horde/ingo horde/kronolith horde/mnemo horde/nag horde/passwd horde/timeobjects horde/turba
-
-RUN set -e \
- && export LC_ALL=C \
- && cp -a /usr/bin/content-* /dl/tree/bin/ \
- && cp -a /usr/bin/horde-* /dl/tree/bin/ \
- && cp -a /usr/bin/imp-* /dl/tree/bin/ \
- && cp -a /usr/bin/ingo-* /dl/tree/bin/ \
- && cp -a /usr/bin/kronolith-* /dl/tree/bin/ \
- && cp -a /usr/bin/mnemo-* /dl/tree/bin/ \
- && cp -a /usr/bin/nag-* /dl/tree/bin/ \
- && cp -a /usr/bin/turba-* /dl/tree/bin/ \
+ && cd /dl \
+ && pear install --pretend Image_Text-0.7.0 Text_CAPTCHA XML_Serializer-0.21.0 MDB2-2.5.0b5 MDB2_Driver_mysqli-1.5.0b4 \
+      | sed -n 's|^channel://pear.php.net/||p' > /tmp/pear-want \
+ && test -s /tmp/pear-want \
+ && while read p; do \
+      if [ -f "/old-cache/$p.tgz" ]; then cp -a "/old-cache/$p.tgz" /dl/; else pear download "pear/$p"; fi; \
+    done < /tmp/pear-want \
+ && pear install --offline $(sed 's|^|/dl/|; s|$|.tgz|' /tmp/pear-want) \
+ && mkdir -p /dl/pecl \
+ && cd /dl/pecl \
+ && pecl install --pretend LZF | sed -n 's|^channel://pecl.php.net/||p' > /tmp/pecl-want \
+ && test -s /tmp/pecl-want \
+ && while read p; do \
+      if [ -f "/old-cache/pecl/$p.tgz" ]; then cp -a "/old-cache/pecl/$p.tgz" .; else pecl download "$p"; fi; \
+    done < /tmp/pecl-want \
  && cp -a "$(pear config-get php_dir)" /dl/tree/pear \
- && cp -a /usr/share/horde /dl/tree/horde \
- && ls -la /dl \
+ && ls -la /dl /dl/pecl \
  && find /dl -name '*.tgz' | wc -l
 
 
+FROM php AS composer
+ARG TARGETPLATFORM TARGETOS TARGETARCH TARGETVARIANT
+
+RUN \
+ --mount=type=cache,id=apt-cache-$TARGETARCH$TARGETVARIANT,sharing=locked,target=/var/cache/apt \
+ --mount=type=cache,id=apt-lib-$TARGETARCH$TARGETVARIANT,sharing=locked,target=/var/lib/apt \
+ set -e \
+ && apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends composer
+
+COPY horde/composer.json /usr/share/horde/composer.json
+
+RUN \
+ --mount=type=bind,source="pear-cache",target=/old-cache \
+ set -e \
+ && export LC_ALL=C \
+ && export COMPOSER_ALLOW_SUPERUSER=1 \
+ && export COMPOSER_CACHE_DIR=/dl/composer-cache \
+ && if [ -d /old-cache/composer-cache ]; then cp -a /old-cache/composer-cache /dl/composer-cache; fi \
+ && cd /usr/share/horde \
+ && composer update --no-dev --no-interaction --no-progress --optimize-autoloader \
+ && cp -a composer.lock /dl/composer.lock \
+ && cp -a /usr/share/horde /dl/tree/horde \
+ && ls -la /dl/tree/horde /dl/tree/horde/web
+
+
 FROM scratch
-COPY --from=harvest /dl /
+COPY --from=pear /dl /
+COPY --from=composer /dl /
