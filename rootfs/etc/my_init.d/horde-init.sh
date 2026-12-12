@@ -3,7 +3,7 @@
 [ "${DEBUG:-}" = "yes" ] && set -x
 
 if [[ -e /etc/.horde ]]; then
-  cp -rp /etc/.horde/* /etc/horde/
+  cp -rpL /etc/.horde/* /etc/horde/
 
   if [[ -e /etc/.horde/apache2 ]]; then
     cp -rp /etc/.horde/apache2/* /etc/apache2/sites-enabled/

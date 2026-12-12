@@ -24,6 +24,8 @@ docker run -d --name horde \
 
 At every start the container copies `/etc/.horde` into `/etc/horde`, and copies the files in `/etc/.horde/apache2` into Apache's `sites-enabled`. Horde reads its config from `/etc/horde/<app>/`. Mounting `/etc/horde` directly also works, but it hides the registry snippets the image ships in `/etc/horde/horde/registry.d`, which tell Horde where each app lives.
 
+`/etc/.horde` can be a Kubernetes ConfigMap. Its keys cannot contain a slash, so give each file a flat key and map it back to its path with `items`, for example key `horde_conf.php` to path `horde/conf.php`. The startup copy follows the symlinks that Kubernetes puts in a ConfigMap volume.
+
 A vhost that works with this image:
 
 ```
@@ -58,6 +60,7 @@ IMP's PGP and S/MIME settings need `/usr/bin/gpg` and `/usr/bin/openssl`.
 - `/etc/horde/<app>/` holds the config. `/usr/share/horde/var/config` links to it.
 - `/var/cache/horde/static` is Horde's cache for generated JavaScript and CSS. www-data owns it.
 - The Horde command line tools, such as `horde-db-migrate`, `horde-crond` and `hordectl`, are on the PATH.
+- `/etc/horde/clean-activesync.php` prints a delete command for every ActiveSync device that has not synced since June 2022. Run it from `/etc/horde`. `php clean-activesync.php delete <device id> <user>` removes that device's sync state.
 
 ## Environment variables
 

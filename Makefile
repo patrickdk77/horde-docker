@@ -26,7 +26,7 @@ buildx:
 	@echo $$(($$(cat $(BUILD_NUMBER_FILE)) + 1)) > $(BUILD_NUMBER_FILE)
 	@echo "create tag $(VERSION)"
 	skopeo copy --all docker://$(IMAGE):latest docker://$(IMAGE):$(VERSION)
-	skopeo copy --all docker://$(IMAGE):latest docker://$(IMAGE):24.04
+	skopeo copy --all docker://$(IMAGE):latest docker://$(IMAGE):trixie
 	
 build-nc: ## Build the container without caching
 	#docker build --pull --no-cache -t $(LOCAL_NAME) .
