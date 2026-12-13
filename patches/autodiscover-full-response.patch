@@ -1,0 +1,287 @@
+--- a/vendor/horde/activesync/lib/Horde/ActiveSync/Request/Autodiscover.php
++++ b/vendor/horde/activesync/lib/Horde/ActiveSync/Request/Autodiscover.php
+@@ -96,6 +96,9 @@
+ 
+         if (!empty($values)) {
+             $params = ['request_schema' => trim($values[0]['attributes']['XMLNS'])];
++            if ($email !== null && $email !== '') {
++                $params['request_email'] = $email;
++            }
+             // Response Schema is not in a set place.
+             foreach ($values as $value) {
+                 if ($value['tag'] == 'ACCEPTABLERESPONSESCHEMA') {
+@@ -156,16 +159,34 @@
+      *   - email: The user's email address.
+      *   - url:  The url of the Microsoft-Servers-ActiveSync endpoint for this
+      *           user to use.
++     *   - request_email:  The EMailAddress from the request. Used when email
++     *                     is empty, and to look up username when that is
++     *                     empty.
+      *
+      *   Properties used for Outlook schema:
++     *   - username: The login name for the mail servers.
+      *   - imap:  Array describing the IMAP server.
+      *   - pop:   Array describing the POP3 server.
+      *   - smtp:  Array describing the SMTP server.
++     *   Each server array has host, port, encryption (None, SSL, TLS or
++     *   Auto) and, for smtp, popauth. A server without a host is skipped.
++     *   - legacy_dn:  Optional User LegacyDN. Defaults to
++     *                 /o=<url host>/ou=Horde/cn=Recipients/cn=<username>.
++     *   - deployment_id:  Optional User DeploymentId GUID. Defaults to the
++     *                     RFC 4122 name-based (SHA-1) UUID of the url host
++     *                     in the DNS namespace.
+      *
+      *  @return string  The XML to return to the client.
+      */
+     protected function _buildResponseString($properties)
+     {
++        if (empty($properties['email']) && !empty($properties['request_email'])) {
++            $properties['email'] = $properties['request_email'];
++        }
++        if (empty($properties['username']) && !empty($properties['request_email'])) {
++            $properties['username'] = $this->_driver->getUsernameFromEmail($properties['request_email']);
++        }
++
+         // Default response is for mobilesync.
+         if (empty($properties['request_schema'])
+             || stripos($properties['request_schema'], 'autodiscover/mobilesync') !== false) {
+@@ -195,83 +216,155 @@
+                 return $this->_buildFailureResponse($properties['email'], '600', 'http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a');
+             }
+ 
+-            $xml = '<Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006">
++            $protocols = '';
++            foreach (['imap' => 'IMAP', 'pop' => 'POP3', 'smtp' => 'SMTP'] as $key => $type) {
++                if (!empty($properties[$key]['host'])) {
++                    $protocols .= $this->_buildProtocol($key, $type, $properties);
++                }
++            }
++            if ($protocols === '') {
++                return $this->_buildFailureResponse($properties['email'], '601', $properties['response_schema']);
++            }
++
++            $host = (string) parse_url((string) ($properties['url'] ?? ''), PHP_URL_HOST);
++            $legacy_dn = empty($properties['legacy_dn'])
++                ? '/o=' . $host . '/ou=Horde/cn=Recipients/cn=' . ($properties['username'] ?? '')
++                : $properties['legacy_dn'];
++            $deployment_id = empty($properties['deployment_id'])
++                ? $this->_nameBasedUuid($host)
++                : $properties['deployment_id'];
++
++            return '<?xml version="1.0" encoding="utf-8"?>
++              <Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006">
+                 <Response xmlns="' . $this->_xmlEscape($properties['response_schema']) . '">
+-                <User>
++                  <User>
+                     <DisplayName>' . $this->_xmlEscape($properties['display_name']) . '</DisplayName>
+-                </User>
+-                <Account>
++                    <LegacyDN>' . $this->_xmlEscape($legacy_dn) . '</LegacyDN>
++                    <AutoDiscoverSMTPAddress>' . $this->_xmlEscape($properties['email']) . '</AutoDiscoverSMTPAddress>
++                    <DeploymentId>' . $this->_xmlEscape($deployment_id) . '</DeploymentId>
++                    <DefaultABView>contacts</DefaultABView>
++                  </User>
++                  <Account>
+                     <AccountType>email</AccountType>
+-                    <Action>settings</Action>';
+-
+-            if (!empty($properties['imap'])) {
+-                $xml .= '<Protocol>
+-                    <Type>IMAP</Type>
+-                    <Server>' . $this->_xmlEscape($properties['imap']['host']) . '</Server>
+-                    <Port>' . $this->_xmlEscape($properties['imap']['port']) . '</Port>
+-                    <LoginName>' . $this->_xmlEscape($properties['username']) . '</LoginName>
+-                    <DomainRequired>off</DomainRequired>
+-                    <SPA>off</SPA>
+-                    ' . $this->_getEncryptionValue('imap', $properties) . '
+-                    <AuthRequired>on</AuthRequired>
+-                    </Protocol>';
+-            }
+-            if (!empty($properties['pop'])) {
+-                $xml .= '<Protocol>
+-                    <Type>POP3</Type>
+-                    <Server>' . $this->_xmlEscape($properties['pop']['host']) . '</Server>
+-                    <Port>' . $this->_xmlEscape($properties['pop']['port']) . '</Port>
+-                    <LoginName>' . $this->_xmlEscape($properties['username']) . '</LoginName>
+-                    <DomainRequired>off</DomainRequired>
+-                    <SPA>off</SPA>
+-                    ' . $this->_getEncryptionValue('pop', $properties) . '
+-                    <AuthRequired>on</AuthRequired>
+-                    </Protocol>';
+-            }
+-            if (!empty($properties['smtp'])) {
+-                $xml .= '<Protocol>
+-                    <Type>SMTP</Type>
+-                    <Server>' . $this->_xmlEscape($properties['smtp']['host']) . '</Server>
+-                    <Port>' . $this->_xmlEscape($properties['smtp']['port']) . '</Port>
+-                    <LoginName>' . $this->_xmlEscape($properties['username']) . '</LoginName>
+-                    <DomainRequired>off</DomainRequired>
+-                    <SPA>off</SPA>
+-                    ' . $this->_getEncryptionValue('smtp', $properties) . '
+-                    <AuthRequired>on</AuthRequired>
+-                    <UsePOPAuth>' . ($properties['smtp']['popauth'] ? 'on' : 'off') . '</UsePOPAuth>
+-                    </Protocol>';
+-            }
+-            $xml .= '</Account>
++                    <Action>settings</Action>
++                    <MicrosoftOnline>False</MicrosoftOnline>
++                    <ConsumerMailbox>False</ConsumerMailbox>
++                    ' . $protocols . '
++                  </Account>
+                 </Response>
+-                </Autodiscover>';
+-
+-            return $xml;
++              </Autodiscover>';
+         } else {
+             // Unknown request.
+-            return $this->_buildFailureResponse($properties['email'], '600', $properties['response_schema']);
++            return $this->_buildFailureResponse($properties['email'], '600', $properties['response_schema'] ?? '');
+         }
+     }
+ 
+-    protected function _getEncryptionValue($type, $properties)
++    /**
++     * Build one Outlook schema Protocol element for an IMAP, POP3 or SMTP
++     * server.
++     *
++     * Child order follows the [MS-OXDSCLI] Protocol sequence for the
++     * elements its XSD lists (Type, Server, SSL, TTL, SPA). Port, LoginName,
++     * DomainRequired, Encryption, AuthRequired, UsePOPAuth and SMTPLast are
++     * defined in [MS-OXDSCLI] 2.2.4.1.1.2.6 but missing from its XSD.
++     *
++     * @param string $key         The properties key: imap, pop or smtp.
++     * @param string $type        The Type value: IMAP, POP3 or SMTP.
++     * @param array $properties   The autodiscover properties.
++     *
++     * @return string  The Protocol element.
++     */
++    protected function _buildProtocol($key, $type, $properties)
++    {
++        $server = $properties[$key];
++        $encryption = $this->_getEncryption($key, $properties);
++
++        $xml = '<Protocol>
++                      <Type>' . $type . '</Type>
++                      <Server>' . $this->_xmlEscape($server['host']) . '</Server>';
++        if (!empty($server['port'])) {
++            $xml .= '
++                      <Port>' . $this->_xmlEscape($server['port']) . '</Port>';
++        }
++        $xml .= '
++                      <LoginName>' . $this->_xmlEscape($properties['username'] ?? '') . '</LoginName>
++                      <DomainRequired>off</DomainRequired>
++                      <SSL>' . (strcasecmp($encryption, 'None') == 0 ? 'off' : 'on') . '</SSL>
++                      ' . $this->_getEncryptionValue($key, $properties) . '
++                      <TTL>1</TTL>
++                      <SPA>off</SPA>
++                      <AuthRequired>on</AuthRequired>';
++        if ($key == 'smtp') {
++            $xml .= '
++                      <UsePOPAuth>' . (empty($server['popauth']) ? 'off' : 'on') . '</UsePOPAuth>
++                      <SMTPLast>off</SMTPLast>';
++        }
++
++        return $xml . '
++                    </Protocol>';
++    }
++
++    /**
++     * Return the Encryption value for a server.
++     *
++     * @param string $type        The properties key: imap, pop or smtp.
++     * @param array $properties   The autodiscover properties.
++     *
++     * @return string  None, SSL, TLS or Auto.
++     */
++    protected function _getEncryption($type, $properties)
+     {
+         if (!empty($properties[$type]['encryption'])) {
+-            return '<Encryption>' . $this->_xmlEscape($properties[$type]['encryption']) . '</Encryption>';
++            return (string) $properties[$type]['encryption'];
+         }
+         // Older version of autodiscover.
+         if (!empty($properties[$type]['ssl'])) {
+-            return '<Encryption>SSL</Encryption>';
++            return 'SSL';
+         }
+ 
+         // None specified.
+-        return '<Encryption>None</Encryption>';
++        return 'None';
++    }
++
++    protected function _getEncryptionValue($type, $properties)
++    {
++        return '<Encryption>' . $this->_xmlEscape($this->_getEncryption($type, $properties)) . '</Encryption>';
+     }
+ 
+     /**
+-     * Output failure response code.
++     * Return the RFC 4122 version 5 (name-based, SHA-1) UUID of a host name
++     * in the DNS namespace.
++     *
++     * @param string $name  The host name.
++     *
++     * @return string  The UUID in 8-4-4-4-12 form.
++     */
++    protected function _nameBasedUuid($name)
++    {
++        $hash = sha1(hex2bin('6ba7b8109dad11d180b400c04fd430c8') . $name);
++
++        return sprintf(
++            '%s-%s-5%s-%x%s-%s',
++            substr($hash, 0, 8),
++            substr($hash, 8, 4),
++            substr($hash, 13, 3),
++            (hexdec($hash[16]) & 0x3) | 0x8,
++            substr($hash, 17, 3),
++            substr($hash, 20, 12)
++        );
++    }
++
++    /**
++     * Output an Autodiscover framework error response.
++     *
++     * The Response element stays in the responseschema/2006 namespace with
++     * an Error child, the form that both the [MS-OXDSCLI] error response
++     * XSD and the [MS-ASCMD] Autodiscover response XSD accept. Neither form
++     * carries the user's email address or the requested response schema.
+      *
+      * @param string $email   The email of the user attempting Autodiscover.
+-     * @param string $status  An appropriate status code for the error. E.g.,
+-     *                        600 - Invalid response.
++     * @param string $status  An appropriate error code for the error. E.g.,
++     *                        600 - Invalid request.
+      *                        601 - Provider not found for requested schema.
+      * @param string $response_schema  The response schema value.
+      *
+@@ -279,20 +372,16 @@
+      */
+     protected function _buildFailureResponse($email, $status, $response_schema)
+     {
++        $now = new DateTime('now', new DateTimeZone('UTC'));
++
+         return '<?xml version="1.0" encoding="utf-8"?>
+           <Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006">
+-            <Response xmlns="' . $this->_xmlEscape($response_schema) . '">
+-              <Culture>en:us</Culture>
+-              <User>
+-                <EMailAddress>' . $this->_xmlEscape($email) . '</EMailAddress>
+-              </User>
+-              <Action>
+-                <Error>
+-                  <Status>' . $this->_xmlEscape($status) . '</Status>
+-                  <Message>Unable to autoconfigure the supplied email address.</Message>
+-                  <DebugData>MailUser</DebugData>
+-                </Error>
+-              </Action>
++            <Response>
++              <Error Time="' . $now->format('H:i:s.u') . '0" Id="' . sprintf('%u', crc32((string) gethostname())) . '">
++                <ErrorCode>' . $this->_xmlEscape($status) . '</ErrorCode>
++                <Message>Unable to autoconfigure the supplied email address.</Message>
++                <DebugData>MailUser</DebugData>
++              </Error>
+             </Response>
+           </Autodiscover>';
+     }

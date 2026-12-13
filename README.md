@@ -1,6 +1,6 @@
 # horde-docker
 
-Horde 6 groupware on Debian trixie with PHP 8.4. The image runs Apache, PHP-FPM, cron and imapproxy under s6. It installs these Horde apps from Packagist: horde, imp, ingo, kronolith, turba, nag, mnemo, content and timeobjects. ActiveSync support is included.
+Horde 6 groupware on Debian trixie with PHP 8.4. The image runs Apache, PHP-FPM, cron and imapproxy under s6. It installs these Horde apps from Packagist: horde, imp, ingo, kronolith, turba, nag, mnemo and content. ActiveSync support is included.
 
 Apache, mod_zstd and tzdata-icu come from the Debian repository at http://patrickdk.com/debian. The other system packages are stock Debian.
 
@@ -33,7 +33,11 @@ A vhost that works with this image:
 	DocumentRoot /usr/share/horde/web
 	RedirectMatch ^/$ /horde/
 	DirectoryIndex index.php
-	Alias /Microsoft-Server-ActiveSync /usr/share/horde/web/horde/rpc.php
+	ErrorLog /proc/self/fd/2
+	CustomLog /proc/self/fd/1 combined
+	SetEnvIfNoCase ^Authorization$ "(.+)" HTTP_AUTHORIZATION=$1
+	ProxyPassMatch "^/Microsoft-Server-ActiveSync$" "fcgi://localhost:9001/usr/share/horde/web/horde/rpc.php" timeout=4000
+	ProxyPassMatch "(?i)^/autodiscover/autodiscover\.xml$" "fcgi://localhost:9001/usr/share/horde/web/horde/rpc.php" timeout=4000
 	<Directory /usr/share/horde/web>
 		AllowOverride Limit FileInfo AuthConfig
 		Require all granted
@@ -44,7 +48,7 @@ A vhost that works with this image:
 </VirtualHost>
 ```
 
-Autodiscover works the same way. Add an `Alias` for each autodiscover path pointing at `rpc.php`.
+The two `ProxyPassMatch` lines send ActiveSync and autodiscover requests to the `activesync` PHP-FPM pool. An ActiveSync Ping can stay open for 2700 seconds, Horde's default heartbeat limit, but the image sets Apache's `Timeout` to 300 seconds. `timeout=4000` raises the limit for these requests. `SetEnvIfNoCase` passes the `Authorization` header to PHP-FPM, because `ProxyPassMatch` requests skip the `.htaccess` that normally does it, and ActiveSync logins need that header.
 
 Horde 6 refuses to start until `$conf['secret_key']` is set in `horde/conf.php`.
 
@@ -74,17 +78,21 @@ IMP's PGP and S/MIME settings need `/usr/bin/gpg` and `/usr/bin/openssl`.
 
 The startup script also reads the variables that the old `docker run --link` feature set for a MySQL container. None of them have defaults.
 
-- `MYSQL_PORT_3306_TCP_ADDR` and `MYSQL_PORT_3306_TCP_PORT` go into `conf.php` as the SQL host and port.
-- `MYSQL_ENV_MYSQL_ROOT_PASSWORD` sets the SQL user to root with this password, and writes `DB_NAME` and `DB_DRIVER` into `conf.php`. When the address is set too, the container creates `DB_NAME` if it is missing and runs `horde-db-migrate`.
+- `MYSQL_PORT_3306_TCP_ADDR` and `MYSQL_PORT_3306_TCP_PORT` go into `conf.php` as the SQL host and port. When the address is set, the container also connects to that server as root with the password in `MYSQL_ENV_MYSQL_ROOT_PASSWORD`. If `DB_NAME` does not exist there, it creates it and runs `horde-db-migrate`.
+- `MYSQL_ENV_MYSQL_ROOT_PASSWORD` sets the SQL user to root with this password, and writes `DB_NAME` and `DB_DRIVER` into `conf.php`.
 - `DB_PROTOCOL` goes to the mysql client as `--protocol`.
 
 ## Services
 
-s6 supervises apache2, php-fpm, cron and imapproxy. imapproxy starts only when `/etc/horde/imapproxy.conf` exists. The container also runs `horde-crond` and `horde-alarms` about every five minutes.
+s6 supervises apache2, php-fpm, cron and imapproxy. imapproxy starts only when `/etc/horde/imapproxy.conf` exists.
+
+Cron runs `horde-crond` and then `horde-alarms` as www-data every five minutes. At each start the container writes `/etc/cron.d/horde` with a random minute offset of 0 to 4 and a random delay of up to 59 seconds, so pods started together do not run the jobs at the same moment. horde-alarms sends the alarm emails that are due. horde-crond does nothing by default. Horde 6 ships it with an empty task list, so it prints "Nothing to schedule; exiting." and exits.
+
+Apache, PHP-FPM, the startup scripts and the two Horde jobs log to the container's stdout and stderr, and nothing in the image writes a log file. Cron's own messages, imapproxy and Horde's default log driver go only to syslog. The image runs no syslog daemon, so those messages are lost.
 
 A Prometheus exporter for Apache and PHP-FPM listens on port 9117. It reads Apache's status from `http://localhost/server-status`. The image ships `sites-available/localhost.conf` for that, but does not enable it.
 
-PHP-FPM has two pools. `www` listens on `/run/php/www-fpm.sock`. `activesync` listens on TCP port 9001 and lets a request run for 4000 seconds, for ActiveSync's long-held connections.
+PHP-FPM has two pools. `www` listens on `/run/php/www-fpm.sock`. `activesync` listens on TCP port 9001, accepts connections only from 127.0.0.1 and ::1, and lets a request run for 4000 seconds, for ActiveSync's long-held connections.
 
 OPcache does not check file timestamps. After you change a PHP config file, restart PHP-FPM:
 
@@ -110,6 +118,10 @@ Then build. `make` runs a multi-arch buildx build and pushes it to the registry 
 docker build .
 ```
 
+After copying Horde from `pear-cache`, the build applies every `patches/*.patch` to it with `patch -p1 --fuzz=0`. A patch that no longer applies to a newer Horde release stops the build. `hide-connected-accounts.patch` shows the Connected Accounts menu entry only when `$conf['oauth_login']['enabled']` is set. `autodiscover-full-response.patch` adds the [MS-OXDSCLI] user, account and IMAP/POP3/SMTP elements that Horde's Outlook autodiscover response left out, and sends errors in the ErrorCode form that spec defines. It adds no config keys, and an Outlook request gets error 601 when `$conf['activesync']['outlookdiscovery']` is off or names no mail host.
+
+The build applies every `patches/pear/*.patch` the same way to the PEAR directory, right after it copies the PEAR packages there. These patches port PEAR Date 1.4.7 and Date_Holidays 0.21.8, which have no PHP 8 releases, to PHP 8.4.
+
 The `DEBPROXY` build argument sends apt through debproxy. When it is set, every stage that runs apt replaces the base image's Debian sources with `http://debproxy.patrickdk.com/$DEBPROXY/debian`. The Makefile passes `DEBPROXY=live` to every build, `make harvest` included. `make DEBPROXY=` uses Debian's own servers, and so does a plain `docker build`.
 
 ## Changes from the Horde 5 image
@@ -119,4 +131,4 @@ The `DEBPROXY` build argument sends apt through debproxy. When it is set, every 
 - gollem, passwd and SyncML are gone.
 - The imap and geoip PHP extensions are gone. Horde 6 does not use imap, and it reads GeoIP.dat with its own code.
 - horde_lz4 does not build on PHP 8. Horde uses lzf instead.
-- Date_Holidays, Text_Figlet, XML_SVG and File_Find have no PHP 8 versions. Kronolith has no holiday calendars, and the figlet form field and the SVG image driver do not work.
+- Text_Figlet, XML_SVG and File_Find have no PHP 8 versions, so the figlet form field and the SVG image driver do not work. Date_Holidays has no PHP 8 version either. The image patches it and PEAR Date for PHP 8.4, and Kronolith's holiday calendars still work.

@@ -12,7 +12,6 @@
     "horde/nag": "^5.0",
     "horde/mnemo": "^5.0",
     "horde/content": "^3.0",
-    "horde/timeobjects": "^3.0@beta",
     "horde/hordectl": "^1.1",
     "horde/routes": "^3.0",
     "horde/activesync": "^3.3",

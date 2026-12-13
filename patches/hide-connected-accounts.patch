@@ -1,0 +1,22 @@
+--- a/vendor/horde/core/lib/Horde/Core/Topbar.php
++++ b/vendor/horde/core/lib/Horde/Core/Topbar.php
+@@ -209,7 +209,7 @@
+         ];
+ 
+         /* Add connected accounts link. */
+-        if ($registry->getAuth()) {
++        if ($registry->getAuth() && !empty($GLOBALS['conf']['oauth_login']['enabled'])) {
+             $menu['connected_accounts'] = [
+                 'menu_parent' => 'settings',
+                 'name' => Horde_Core_Translation::t('Connected Accounts'),
+--- a/vendor/horde/core/src/Topbar/TopbarBuilder.php
++++ b/vendor/horde/core/src/Topbar/TopbarBuilder.php
+@@ -304,7 +304,7 @@
+         $this->buildAdminMenu($isAdmin, $uid, $flatNodes);
+         $this->buildPrefsMenu($currentApp, $isAdmin, $flatNodes);
+ 
+-        if ($uid !== '') {
++        if ($uid !== '' && !empty($GLOBALS['conf']['oauth_login']['enabled'])) {
+             $webroot = rtrim($this->registry->get('webroot', 'horde'), '/');
+             $flatNodes['connected_accounts'] = [
+                 'id' => 'connected_accounts',

@@ -14,8 +14,9 @@
 
 set -u
 
-# init.sh writes TLS_CERT and TLS_HASH into this job's cron.d file so both
-# scripts watch the same directory. The defaults below cover a hand run.
+# docker-entrypoint.sh writes TLS_CERT and TLS_HASH right after the shebang
+# so both scripts watch the same directory. The defaults below cover a hand
+# run.
 TLS_CERT="${TLS_CERT:-/etc/tls}"
 TLS_HASH="${TLS_HASH:-/tmp/tls.hash}"
 APACHE2CTL="${APACHE2CTL:-/usr/sbin/apache2ctl}"

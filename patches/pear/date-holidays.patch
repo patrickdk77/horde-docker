@@ -1,0 +1,234 @@
+--- a/Date/Holidays.php
++++ b/Date/Holidays.php
+@@ -116,7 +116,7 @@
+      *                   otherwise a PEAR_Error object
+      * @throws   object PEAR_Error
+      */
+-    function factory($driverId, $year = null, $locale = null, $external = false)
++    static function factory($driverId, $year = null, $locale = null, $external = false)
+     {
+         if (! isset($GLOBALS['_DATE_HOLIDAYS']['DIE_ON_MISSING_LOCALE'])) {
+             Date_Holidays::staticSetProperty('DIE_ON_MISSING_LOCALE', true);
+@@ -145,9 +145,13 @@
+         if (is_null($year)) {
+             $year = date('Y');
+         }
++        $errorStack = &Date_Holidays::getErrorStack();
++        $errorCount = count($errorStack->getErrors());
+         // sets internal var $_year and performs _buildHolidays()
+         $res = $driver->setYear($year);
+-        if (Date_Holidays::isError($res)) {
++        if (Date_Holidays::isError($res)
++            && count($errorStack->getErrors()) > $errorCount
++        ) {
+             return $res;
+         }
+ 
+@@ -176,7 +180,7 @@
+      *                   a PEAR_Error object
+      * @throws   object PEAR_Error
+      */
+-    function factoryISO3166($isoCode,
++    static function factoryISO3166($isoCode,
+                             $year = null,
+                             $locale = null,
+                             $external = false)
+@@ -244,7 +248,7 @@
+      * @static
+      * @return array
+      */
+-    function getInstalledDrivers($directory = null)
++    static function getInstalledDrivers($directory = null)
+     {
+         $drivers = array();
+         if ($directory === null) {
+@@ -266,7 +270,7 @@
+      * @static
+      * @return array
+      */
+-    function getInstalledFilters($directory = null)
++    static function getInstalledFilters($directory = null)
+     {
+         $filters = array();
+         if ($directory === null) {
+@@ -289,7 +293,7 @@
+      * @access protected
+      * @return array modules
+      */
+-    function _getModulesFromDir($directory, $prefix = '')
++    static function _getModulesFromDir($directory, $prefix = '')
+     {
+         $modules = array();
+         $d       = dir($directory);
+@@ -321,7 +325,7 @@
+      * @access   public
+      * @return   object PEAR_ErrorStack  error-stack
+      */
+-    function &getErrorStack()
++    static function &getErrorStack()
+     {
+         return PEAR_ErrorStack::singleton('Date_Holidays', false, false, true);
+     }
+@@ -336,7 +340,7 @@
+      * @access   public
+      * @return   object PEAR_Error
+      */
+-    function raiseError($code, $msg = null)
++    static function raiseError($code, $msg = null)
+     {
+         $errorStack = &Date_Holidays::getErrorStack();
+         return $errorStack->push($code,
+@@ -360,7 +364,7 @@
+      * @access   public
+      * @return   boolean true if $subject is an error object
+      */
+-    function isError($data, $code = null)
++    static function isError($data, $code = null)
+     {
+         if (!is_object($data)) {
+             return false;
+@@ -382,7 +386,7 @@
+      * @access   public
+      * @return   boolean true if errors occurred
+      */
+-    function errorsOccurred()
++    static function errorsOccurred()
+     {
+         $errorStack = &Date_Holidays::getErrorStack();
+         return $errorStack->hasErrors();
+@@ -397,7 +401,7 @@
+      * @access   public
+      * @return   array   errors
+      */
+-    function getErrors($purge = false)
++    static function getErrors($purge = false)
+     {
+         $errorStack = &Date_Holidays::getErrorStack();
+         return $errorStack->getErrors($purge);
+@@ -421,7 +425,7 @@
+      * @static
+      * @return   void
+      */
+-    function staticSetProperty($prop, $value)
++    static function staticSetProperty($prop, $value)
+     {
+         if (! isset($GLOBALS['_DATE_HOLIDAYS'])) {
+             $GLOBALS['_DATE_HOLIDAYS'] = array();
+@@ -445,7 +449,7 @@
+      * @access   public
+      * @return   mixed   property value on success, otherwise null
+      */
+-    function staticGetProperty($prop)
++    static function staticGetProperty($prop)
+     {
+         if (! isset($GLOBALS['_DATE_HOLIDAYS'])) {
+             return null;
+--- a/Date/Holidays/Holiday.php
++++ b/Date/Holidays/Holiday.php
+@@ -78,7 +78,7 @@
+      * @access public
+      * @return void
+      */
+-    function Date_Holidays_Holiday($internalName, $title, &$date, $properties)
++    function __construct($internalName, $title, &$date, $properties)
+     {
+         $this->_internalName = $internalName;
+         $this->_title        = $title;
+--- a/Date/Holidays/Driver.php
++++ b/Date/Holidays/Driver.php
+@@ -229,7 +229,7 @@
+      * @access public
+      * @return array possible ISO3166 codes
+      */
+-    function getISO3166Codes()
++    static function getISO3166Codes()
+     {
+         return array();
+     }
+@@ -329,6 +329,7 @@
+         foreach ($stubdirs as $stubdir) {
+             if (is_dir($stubdir)) {
+                 if ($dh = opendir($stubdir)) {
++                    $matches = array();
+                     while (($file = readdir($dh)) !== false) {
+                         if (strlen($locale) == 5) {
+                             if (((strncasecmp($file, $bestLocale, 5) == 0))
+@@ -820,7 +821,7 @@
+      * @throws   object PEAR_Error   DATE_HOLIDAYS_INVALID_DATE_FORMAT
+      * @throws   object PEAR_Error   DATE_HOLIDAYS_INVALID_DATE
+      */
+-    function _convertDate($date)
++    static function _convertDate($date)
+     {
+         if (is_string($date)) {
+             if (! preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}/', $date)) {
+@@ -1081,6 +1082,9 @@
+     function _addTranslationData($data, $locale)
+     {
+         foreach ($data['holidays']['holiday'] as $holiday) {
++            if (! in_array($holiday['internal-name'], $this->_internalNames)) {
++                continue;
++            }
+             $this->_addTranslationForHoliday($holiday['internal-name'],
+                                              $locale,
+                                              $holiday['translation']);
+@@ -1261,7 +1265,7 @@
+      *             -1 if d1 is before d2,
+      *             1 if d1 is after d2
+      */
+-    function dateSloppyCompare($d1, $d2)
++    static function dateSloppyCompare($d1, $d2)
+     {
+         $d1->setTZ(new Date_TimeZone('UTC'));
+         $d2->setTZ(new Date_TimeZone('UTC'));
+@@ -1387,7 +1391,7 @@
+      * @return   Date
+      * @access   protected
+      */
+-    function _addDays($date, $pn_days)
++    static function _addDays($date, $pn_days)
+     {
+         $new_date = new Date($date);
+         list($new_date->year, $new_date->month, $new_date->day) =
+--- a/Date/Holidays/Driver/Christian.php
++++ b/Date/Holidays/Driver/Christian.php
+@@ -381,7 +381,7 @@
+      * @access   public
+      * @return   object Date
+      */
+-    function calcEaster($year)
++    static function calcEaster($year)
+     {
+         if (function_exists("easter_days")) {
+             $easter = new Date();
+--- a/Date/Holidays/Driver/Composite.php
++++ b/Date/Holidays/Driver/Composite.php
+@@ -403,7 +403,7 @@
+      *                       on success, otherwise a PEAR_ErrorStack object
+      * @throws   object PEAR_ErrorStack   DATE_HOLIDAYS_INVALID_INTERNAL_NAME
+      */
+-    function getHolidays($filter = null)
++    function getHolidays($filter = null, $locale = null)
+     {
+         if (is_null($filter)) {
+             $filter = new Date_Holidays_Filter_Blacklist(array());
+--- a/Date/Holidays/Driver/EasternChristian.php
++++ b/Date/Holidays/Driver/EasternChristian.php
+@@ -190,7 +190,7 @@
+      * @access   public
+      * @return   object Date
+      */
+-    function calcEaster($year)
++    static function calcEaster($year)
+     {
+         //Use A variation of Gauss' algorithm
+         //http://www.smart.net/~mmontes/ortheast.html
+@@ -209,7 +209,7 @@
+ 
+         $offset = new Date("$year-03-21");
+         #$offset->addSpan(new Date_Span("$rc, 0, 0, 0"));
+-        $offset = $this->_addDays($offset, $rc);
++        $offset = Date_Holidays_Driver::_addDays($offset, $rc);
+ 
+         return $offset;
+     }

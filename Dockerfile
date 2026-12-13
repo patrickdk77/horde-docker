@@ -1,6 +1,5 @@
 ARG DEBPROXY
 ARG BASE_IMAGE=debian:trixie-slim
-ARG DOCKERIZE_VERSION=v0.9.3
 ARG PHP_VERSION=8.4
 
 
@@ -34,7 +33,7 @@ Components: main\nSigned-By: /usr/share/keyrings/debproxy.asc\n\
 
 
 FROM $BASE_IMAGE
-ARG DOCKERIZE_VERSION PHP_VERSION
+ARG PHP_VERSION
 ARG TARGETPLATFORM TARGETOS TARGETARCH TARGETVARIANT DEBPROXY
 ENV HOME=/root
 
@@ -82,24 +81,14 @@ Components: main\nSigned-By: /usr/share/keyrings/patrickdk-repo.asc\n\
  && sed -i -e 's/^# *\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen \
  && locale-gen \
  && sed -i -e 's/^\(session\s\+required\s\+pam_loginuid.so\)/#\1/' /etc/pam.d/cron \
+ && chmod g-s /usr/sbin/unix_chkpwd \
 \
  && a2enmod proxy_fcgi setenvif actions rewrite socache_shmcb xsendfile ssl headers http2 brotli zstd \
  && a2disconf charset localized-error-pages serve-cgi-bin other-vhosts-access-log security \
  && rm /etc/apache2/mods-enabled/deflate.conf /etc/apache2/mods-enabled/zstd.conf \
  && a2dissite 000-default \
- && printf '/var/log/apache2/*.log {\n\
-	daily\n\
-	missingok\n\
-	rotate 14\n\
-	compress\n\
-	delaycompress\n\
-	notifempty\n\
-	create 640 root adm\n\
-	sharedscripts\n\
-	postrotate\n\
-        	/usr/sbin/apache2ctl -k graceful\n\
-	endscript\n\
-}\n' > /etc/logrotate.d/apache2 \
+ && sed -i -e 's|^ErrorLog .*|ErrorLog /proc/self/fd/2|' /etc/apache2/apache2.conf \
+ && sed -i -e 's|^error_log = .*|error_log = /proc/self/fd/2|' /etc/php/${PHP_VERSION}/fpm/php-fpm.conf \
  && echo "Removing SUID/GUID programs" \
  && find / -mount -perm /2000 -type f -gid 42 -ls -delete \
  && find / -mount -perm /4000 -type f -ls -delete \
@@ -109,7 +98,8 @@ Components: main\nSigned-By: /usr/share/keyrings/patrickdk-repo.asc\n\
  && rm -f /var/lib/apt/lists/*.lz4 /var/lib/apt/lists/*.gz \
  && rm -rf /var/cache/apt/archives/* /var/lib/apt/lists/* \
  && rm -f /var/cache/apt/pkgcache.bin /var/cache/apt/srcpkgcache.bin \
- && rm -rf /tmp/* /var/tmp/* /usr/share/GeoIP/*
+ && rm -rf /tmp/* /var/tmp/* /usr/share/GeoIP/* \
+ && rm -f /var/log/apache2/*.log /var/log/dpkg.log /var/log/alternatives.log /var/log/apt/*
 
 ENV LANG=en_US.UTF-8 LANGUAGE=en_US:en LC_ALL=en_US.UTF-8
 
@@ -117,11 +107,11 @@ RUN \
  --mount=type=bind,source="extras",target=/extras \
  --mount=type=bind,source="pear-cache",target=/pear-cache \
  --mount=type=bind,from=pecl,source=/out,target=/pecl \
+ --mount=type=bind,source="patches",target=/patches \
  set -e \
  && export LC_ALL=C \
  && arch=$(uname -m) \
  && cp -a /extras/exporter_$arch /usr/local/bin/exporter \
- && tar xz -C /usr/bin -f /extras/dockerize-linux-amd64-$DOCKERIZE_VERSION.tar.gz \
  && extdir=$(php -r 'echo ini_get("extension_dir");') \
  && for so in /pecl/*.so; do \
       ext=$(basename "$so" .so) \
@@ -130,7 +120,15 @@ RUN \
       && phpenmod -v ${PHP_VERSION} "$ext" || exit 1; \
     done \
  && cp -a /pear-cache/tree/pear/. "$(pear config-get php_dir)/" \
+ && for p in /patches/pear/*.patch; do \
+      [ -e "$p" ] || continue; \
+      echo "Applying $p" && patch -d "$(pear config-get php_dir)" -p1 --forward --fuzz=0 --no-backup-if-mismatch < "$p" || exit 1; \
+    done \
  && cp -a /pear-cache/tree/horde /usr/share/horde \
+ && for p in /patches/*.patch; do \
+      [ -e "$p" ] || continue; \
+      echo "Applying $p" && patch -d /usr/share/horde -p1 --forward --fuzz=0 --no-backup-if-mismatch < "$p" || exit 1; \
+    done \
  && for b in content- horde- hordectl imp- ingo- kronolith- mnemo- nag- turba-; do \
       for f in /usr/share/horde/vendor/bin/$b*; do if [ -e "$f" ]; then ln -s "$f" /usr/bin/; fi; done; \
     done \
